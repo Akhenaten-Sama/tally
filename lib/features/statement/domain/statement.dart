@@ -91,8 +91,9 @@ class Statement {
 
 /// How a transaction moved the balance. A reversed debit still counts:
 /// the money left, and its separate reversal credit brought it back.
-/// Failed debits never left the account.
+/// Failed debits never left the account. Charges come off either way: the
+/// bank takes a levy on some incoming transfers too.
 Money netEffect(BankTransaction t) {
   if (t.status == TxnStatus.failed) return const Money.zero();
-  return t.isCredit ? t.amount : Money(-t.total.kobo);
+  return t.isCredit ? t.amount - t.fee : Money(-t.total.kobo);
 }

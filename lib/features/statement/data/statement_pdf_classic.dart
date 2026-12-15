@@ -9,6 +9,7 @@ import '../../../core/utils/formatters.dart';
 import '../../account/domain/account.dart';
 import '../../profile/domain/customer_profile.dart';
 import '../../transactions/domain/bank_transaction.dart';
+import '../../transfers/domain/transfer.dart';
 import '../domain/statement.dart';
 
 /// A statement in the bank's own printed layout: letterhead, "Customer
@@ -238,12 +239,6 @@ Future<Uint8List> buildClassicStatementPdf({
               pw.SizedBox(height: 4),
               text('Customer Identity :', size: 7.5, bold: true),
               pw.SizedBox(height: 14),
-              text('Loan Balance :', size: 7.5, bold: true),
-              text(
-                plain(loanBalance ?? const Money.zero()),
-                size: 10.5,
-                font: serif,
-              ),
               pw.SizedBox(height: 8),
               text("Account's Officer :", size: 7.5, bold: true),
               text('DIGITAL BANKING', size: 7.5),
@@ -617,25 +612,25 @@ List<_Row> _rows(Statement statement, Account account) {
           balance: balance,
         ),
       );
-      continue;
-    }
-    balance -= t.amount;
-    rows.add(
-      _Row(
-        date: t.createdAt,
-        narration: _narration(t, account),
-        debit: t.amount,
-        credit: const Money.zero(),
-        balance: balance,
-      ),
-    );
-    if (!t.fee.isZero) {
-      balance -= t.fee;
+    } else {
+      balance -= t.amount;
       rows.add(
         _Row(
           date: t.createdAt,
-          narration: 'FT charge.',
-          debit: t.fee,
+          narration: _narration(t, account),
+          debit: t.amount,
+          credit: const Money.zero(),
+          balance: balance,
+        ),
+      );
+    }
+    for (final (narration, charge) in _charges(t)) {
+      balance -= charge;
+      rows.add(
+        _Row(
+          date: t.createdAt,
+          narration: narration,
+          debit: charge,
           credit: const Money.zero(),
           balance: balance,
         ),
@@ -643,6 +638,30 @@ List<_Row> _rows(Statement statement, Account account) {
     }
   }
   return rows;
+}
+
+/// A transaction's charges, one statement line each.
+List<(String, Money)> _charges(BankTransaction t) {
+  if (t.fee.isZero) return const [];
+  if (!Brand.current.smsStyleAlerts) {
+    return [(t.isCredit ? 'Charges.' : 'FT charge.', t.fee)];
+  }
+  final sms = t.fee < BankCharges.sms ? t.fee : BankCharges.sms;
+  final rest = t.fee - sms;
+  if (t.isCredit) {
+    return [
+      if (!rest.isZero) ('Stamp duty.', rest),
+      ('SMS alert charge.', sms),
+    ];
+  }
+  // The rest is the FT charge plus 7.5% VAT.
+  final ftCharge = Money((rest.kobo / 1.075).round());
+  final vat = rest - ftCharge;
+  return [
+    if (!ftCharge.isZero) ('FT charge.', ftCharge),
+    if (!vat.isZero) ('VAT on FT charge.', vat),
+    ('SMS alert charge.', sms),
+  ];
 }
 
 /// Narrations in the bank's core-banking style.
@@ -659,7 +678,15 @@ String _narration(BankTransaction t, Account account) {
     TxnCategory.transfer when t.isCredit =>
       'MT FT-$ref FROM $name IFO ${account.accountNumber} $holder TRANSFER '
           'TRF Amount CR - (NGN$amount)$note',
-    TxnCategory.transfer => 'FT-$ref/DB/IFO $name/$bank/$acct$note',
+    TxnCategory.transfer =>
+      [
+            'FT-$ref',
+            'DB',
+            'IFO $name',
+            bank,
+            acct,
+          ].where((p) => p.isNotEmpty).join('/') +
+          note,
     TxnCategory.reversal => 'REVERSAL: ${t.narration.toUpperCase()} - $name',
     TxnCategory.airtime => 'AIRTIME/$name/$acct/$ref',
     TxnCategory.data => 'DATA/$name/${t.narration.toUpperCase()}/$acct/$ref',

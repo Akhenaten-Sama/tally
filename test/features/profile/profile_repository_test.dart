@@ -30,7 +30,7 @@ void main() {
     final profile = (await profiles.watchProfile().first)!;
     expect(profile.bvnLast4, DemoSeeder.bvnLast4);
     expect(profile.ninLast4, isNull);
-    expect(CustomerProfile.mask(profile.bvnLast4), '•••••••4821');
+    expect(CustomerProfile.mask(profile.bvnLast4), '•••••••6340');
   });
 
   test('upgrading stores only the last four NIN digits', () async {

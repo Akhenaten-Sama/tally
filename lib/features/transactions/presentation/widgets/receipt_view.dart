@@ -67,7 +67,8 @@ class ReceiptView extends StatelessWidget {
             _Row(labels.bank, t.counterpartyBank!),
           if (t.counterpartyAccount != null)
             _Row(labels.account, t.counterpartyAccount!),
-          if (!t.fee.isZero) _Row('Fee', t.fee.format()),
+          if (!t.fee.isZero)
+            _Row(t.isCredit ? 'Charges' : 'Fee', t.fee.format()),
           // A failed purchase's token was never valid, so don't show it.
           if (t.narration.isNotEmpty &&
               !(t.category == TxnCategory.electricity &&

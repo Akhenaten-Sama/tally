@@ -29,14 +29,89 @@ class DemoSeeder {
   static const email = 'olalekanefunkunle@gmail.com';
   static const address = '12 Admiralty Way, Lekki Phase 1, Lagos';
   static final dateOfBirth = DateTime(1996, 3, 07);
-  static const bvnLast4 = '4821';
+  static const bvnLast4 = '6340';
 
   /// In kobo (₦1 = 100 kobo), never a decimal.
-  static const openingBalanceKobo = 1878956423; // ₦18,789,564.23
+  static const openingBalanceKobo = 1966358939; // ₦19,663,589.39
+
+  /// The newest transactions in the history, copied from the bank's SMS
+  /// alerts. Everything older is generated, and ends before the oldest of
+  /// these, so these are always the latest on screen.
+  ///
+  /// Charges and the marked fillers make every alert's Avail BAL match the
+  /// real SMS. Charges are worked out for you (BankCharges in
+  /// lib/features/transfers/domain/transfer.dart): transfers in pay ₦50
+  /// stamp duty + ₦5 SMS, transfers out ₦50 FT charge + ₦3.75 VAT + ₦5 SMS.
+  /// The fillers cover activity that had no alert. Change an amount and the
+  /// balances before it shift; the newest balance is openingBalanceKobo.
+  ///
+  /// - at: 'yyyy-MM-dd HH:mm:ss', 24-hour. The alert's "01:32:51PM" is 13:32:51.
+  /// - amountKobo: kobo, never a decimal. 90_000_00 is ₦90,000.00.
+  /// - bank/account are optional: the alerts don't show them, and the app
+  ///   leaves them off the receipt and statement when empty.
+  static const recentTransactions = [
+    SeedTxn(
+      at: '2026-11-16 13:32:51',
+      direction: TxnDirection.credit,
+      amountKobo: 90_000_00,
+      counterparty: 'OLANIYI ISAAC PAUL',
+    ), // Avail BAL N19,675,303.77
+    SeedTxn(
+      at: '2026-11-18 16:58:41',
+      direction: TxnDirection.debit,
+      amountKobo: 50_000_00,
+      counterparty: 'NWOKO PAULINUS ENYERIBE',
+    ), // Avail BAL N19,625,245.02
+    // Filler: no alert, balance rose ₦74,945.00 between these two.
+    SeedTxn(
+      at: '2026-11-20 11:24:08',
+      direction: TxnDirection.credit,
+      amountKobo: 75_000_00,
+      counterparty: 'OGUNLEYE BABATUNDE SAMUEL',
+    ),
+    SeedTxn(
+      at: '2026-11-23 16:11:23',
+      direction: TxnDirection.debit,
+      amountKobo: 121_000_00,
+      counterparty: 'AKINTARO AKINWALE',
+    ), // Avail BAL N19,579,131.27
+    SeedTxn(
+      at: '2026-11-26 12:09:33',
+      direction: TxnDirection.credit,
+      amountKobo: 50_000_00,
+      counterparty: 'JEGEDE OLUSEYE CHRISTOPHER',
+    ), // Avail BAL N19,629,076.27
+    // Fillers: no alert, balance rose ₦82,626.87 between these two.
+    SeedTxn(
+      at: '2026-11-30 23:59:00',
+      direction: TxnDirection.credit,
+      category: TxnCategory.interest,
+      amountKobo: 2_681_87,
+      counterparty: 'Interest: Savings',
+    ),
+    SeedTxn(
+      at: '2026-12-03 14:17:45',
+      direction: TxnDirection.credit,
+      amountKobo: 80_000_00,
+      counterparty: 'ADEOYE FUNMILAYO GRACE',
+    ),
+    SeedTxn(
+      at: '2026-12-11 09:57:23',
+      direction: TxnDirection.debit,
+      amountKobo: 90_000_00,
+      counterparty: 'ALFRED AYANFE NIFEMI',
+    ), // Avail BAL N19,621,644.39
+    SeedTxn(
+      at: '2026-12-14 15:41:23',
+      direction: TxnDirection.credit,
+      amountKobo: 42_000_00,
+      counterparty: 'EKHOSUEHI SUCCESS OSAYUKI',
+    ), // Avail BAL N19,663,589.39
+  ];
 
   /// Bump after changing any seed data above to reset installed apps to it
   /// on next launch. Transfers made in the app are wiped when this changes.
-  static const seedVersion = 9;
+  static const seedVersion = 13;
   static const _seedVersionKey = 'seed_version';
 
   Future<void> ensureSeeded() async {
@@ -127,9 +202,16 @@ class DemoSeeder {
           ),
         );
 
-    // The last two monthly repayments fall inside the demo history.
+    // The last two monthly repayments before the hand-written transactions
+    // fall inside the demo history.
     final random = Random(91);
-    for (final installment in mortgage.schedule.sublist(paid - 2, paid)) {
+    final cutoff = _recentCutoff(now);
+    final shown = mortgage.schedule
+        .sublist(0, paid)
+        .where((i) => _repaidAt(i).isBefore(cutoff))
+        .toList();
+    for (final installment in shown.sublist(max(0, shown.length - 2))) {
+      final at = _repaidAt(installment);
       await _db
           .into(_db.transactions)
           .insert(
@@ -145,17 +227,28 @@ class DemoSeeder {
               counterpartyName: 'Mortgage repayment',
               counterpartyAccount: Value(mortgage.propertyName),
               counterpartyBank: Value(mortgage.product.name),
-              createdAt: installment.dueDate.add(const Duration(hours: 9)),
+              createdAt: at,
             ),
           );
     }
   }
 
+  /// When the oldest hand-written transaction happened; generated ones must
+  /// come before it.
+  DateTime _recentCutoff(DateTime now) => recentTransactions
+      .map((t) => t.dateTime)
+      .fold(now, (a, b) => b.isBefore(a) ? b : a);
+
+  static DateTime _repaidAt(Installment i) =>
+      i.dueDate.add(const Duration(hours: 9));
+
   /// About 60 days of everyday activity, newest last.
   List<TransactionsCompanion> _history() {
     // Fixed seed: every install sees the same account.
     final random = Random(9);
-    final now = _clock();
+    // Generated activity ends where the hand-written transactions begin.
+    final now = _recentCutoff(_clock());
+    final cutoff = now;
     final entries = <TransactionsCompanion>[];
     var n = 0;
 
@@ -223,6 +316,7 @@ class DemoSeeder {
             direction: TxnDirection.credit,
             category: TxnCategory.transfer,
             amountKobo: 45000000,
+            feeKobo: incomingTransferCharges(const Money(45000000)).kobo,
             counterparty: 'BRIGHTPATH TECHNOLOGIES LTD',
             narration: 'Salary Transfer Payment',
             account: '1012345678',
@@ -251,12 +345,14 @@ class DemoSeeder {
           ),
         );
       } else if (roll < 6) {
+        final amount = Money((5 + random.nextInt(60)) * 100000);
         entries.add(
           entry(
             at: dayAt(daysAgo),
             direction: TxnDirection.credit,
             category: TxnCategory.transfer,
-            amountKobo: (5 + random.nextInt(60)) * 100000,
+            amountKobo: amount.kobo,
+            feeKobo: incomingTransferCharges(amount).kobo,
             counterparty: person(),
             account: accountNo(),
             bank: otherBank().name,
@@ -310,35 +406,116 @@ class DemoSeeder {
       ]);
     }
 
-    // A transfer that failed and was refunded a few minutes later.
+    // A transfer that failed and was refunded a few minutes later. The pair
+    // is kept or dropped together.
     final failedAt = now.subtract(const Duration(days: 2, hours: 3));
     final failedRef = newReference(random: random);
-    entries.addAll([
-      entry(
-        at: failedAt,
-        direction: TxnDirection.debit,
-        category: TxnCategory.transfer,
-        status: TxnStatus.reversed,
-        amountKobo: 5000000,
-        feeKobo: 2688,
-        counterparty: 'ADEBAYO FOLAKE',
-        account: '0123456789',
-        bank: 'Guaranty Trust Bank',
-        reference: failedRef,
-      ),
-      entry(
-        at: failedAt.add(const Duration(minutes: 12)),
-        direction: TxnDirection.credit,
-        category: TxnCategory.reversal,
-        amountKobo: 5002688,
-        counterparty: 'Reversal: ADEBAYO FOLAKE',
-        narration: 'Refund for failed transfer',
-        account: '0123456789',
-        bank: 'Guaranty Trust Bank',
-        reference: reversalReference(failedRef),
-      ),
-    ]);
+    final failedFee = transferFee(
+      const Money(5000000),
+      bank: Bank.byCode('058'),
+    ).kobo;
+    final keepRefund = failedAt
+        .add(const Duration(minutes: 12))
+        .isBefore(cutoff);
+    if (keepRefund) {
+      entries.addAll([
+        entry(
+          at: failedAt,
+          direction: TxnDirection.debit,
+          category: TxnCategory.transfer,
+          status: TxnStatus.reversed,
+          amountKobo: 5000000,
+          feeKobo: failedFee,
+          counterparty: 'ADEBAYO FOLAKE',
+          account: '0123456789',
+          bank: 'Guaranty Trust Bank',
+          reference: failedRef,
+        ),
+        entry(
+          at: failedAt.add(const Duration(minutes: 12)),
+          direction: TxnDirection.credit,
+          category: TxnCategory.reversal,
+          amountKobo: 5000000 + failedFee,
+          counterparty: 'Reversal: ADEBAYO FOLAKE',
+          narration: 'Refund for failed transfer',
+          account: '0123456789',
+          bank: 'Guaranty Trust Bank',
+          reference: reversalReference(failedRef),
+        ),
+      ]);
+    }
+
+    // Hand-written transactions go last, so editing them never changes the
+    // generated history.
+    entries.removeWhere((e) => !e.createdAt.value.isBefore(cutoff));
+    for (final t in recentTransactions) {
+      final amount = Money(t.amountKobo);
+      final isTransferOut =
+          t.direction == TxnDirection.debit &&
+          t.category == TxnCategory.transfer;
+      entries.add(
+        entry(
+          at: t.dateTime,
+          direction: t.direction,
+          category: t.category,
+          status: t.status,
+          amountKobo: t.amountKobo,
+          feeKobo:
+              t.feeKobo ??
+              switch (t.category) {
+                TxnCategory.transfer when isTransferOut => transferFee(
+                  amount,
+                  bank: _bankNamed(t.bank),
+                ).kobo,
+                TxnCategory.transfer => incomingTransferCharges(amount).kobo,
+                _ => 0,
+              },
+          counterparty: t.counterparty,
+          narration: t.narration,
+          account: t.account,
+          bank: t.bank,
+        ),
+      );
+    }
 
     return entries;
   }
+
+  /// Unknown or missing names count as another bank, so they still pay a fee.
+  static Bank _bankNamed(String? name) => Bank.all.firstWhere(
+    (b) => b.name == name,
+    orElse: () => const Bank(code: '', name: ''),
+  );
+}
+
+/// One hand-written transaction in [DemoSeeder.recentTransactions].
+class SeedTxn {
+  const SeedTxn({
+    required this.at,
+    required this.direction,
+    required this.amountKobo,
+    required this.counterparty,
+    this.category = TxnCategory.transfer,
+    this.feeKobo,
+    this.narration = '',
+    this.account,
+    this.bank,
+    this.status = TxnStatus.successful,
+  });
+
+  /// 'yyyy-MM-dd HH:mm:ss', 24-hour.
+  final String at;
+  final TxnDirection direction;
+  final int amountKobo;
+  final String counterparty;
+  final TxnCategory category;
+
+  /// Null: the usual transfer fee for transfers out, none otherwise.
+  final int? feeKobo;
+  final String narration;
+  final String? account;
+  final String? bank;
+  final TxnStatus status;
+
+  DateTime get dateTime => DateTime.parse(at);
 }

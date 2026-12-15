@@ -24,6 +24,7 @@ class Brand {
     this.heroImageAsset,
     this.heroAlignment = Alignment.center,
     this.hasMortgages = false,
+    this.smsStyleAlerts = false,
     this.letterhead,
   });
 
@@ -69,6 +70,10 @@ class Brand {
   final String? promoBannerAsset;
 
   final bool hasMortgages;
+
+  /// Transfer notifications read like the bank's SMS alerts: "CREDIT ALERT:
+  /// N90,000.00. Acct No: ***330 TRF FROM … Avail BAL: … Ledger BAL: …".
+  final bool smsStyleAlerts;
 
   /// The bank's official letterhead. When set, account statements use the
   /// bank's classic printed layout instead of the app's modern one.
@@ -118,6 +123,7 @@ class Brand {
     logoAsset: 'assets/brands/cmb/logo.jpg',
     promoBannerAsset: 'assets/brands/cmb/promo_home_ownership.jpg',
     hasMortgages: true,
+    smsStyleAlerts: true,
     // From the bank's printed statements.
     letterhead: Letterhead(
       legalName: 'COOPERATIVE MORTGAGE BANK LIMITED',

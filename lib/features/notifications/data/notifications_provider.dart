@@ -1,14 +1,19 @@
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../../app/routes.dart';
 import '../../../core/brand/brand.dart';
 import '../../../core/data/app_meta.dart';
+import '../../../core/money/money.dart';
 import '../../../core/utils/formatters.dart';
+import '../../account/data/account_repository.dart';
+import '../../account/domain/account.dart';
 import '../../mortgage/data/mortgage_repository.dart';
 import '../../mortgage/domain/mortgage.dart';
 import '../../transactions/data/transaction_repository.dart';
+import '../../statement/domain/statement.dart';
 import '../../transactions/domain/bank_transaction.dart';
 import '../domain/app_notification.dart';
 
@@ -21,58 +26,64 @@ final notificationsProvider = Provider<List<AppNotification>>((ref) {
   final now = DateTime.now();
   final items = <AppNotification>[];
 
+  final alerts = Brand.current.smsStyleAlerts
+      ? _smsAlerts(transactions, ref.watch(primaryAccountProvider).value)
+      : const <String, AppNotification>{};
+
   for (final t in transactions.take(40)) {
-    final notification = switch (t) {
-      BankTransaction(category: TxnCategory.reversal) => AppNotification(
-        id: t.id,
-        icon: Icons.undo_rounded,
-        title: 'Refund received',
-        body: '${t.amount.format()} has been returned to your account.',
-        time: t.createdAt,
-        route: Routes.transaction(t.id),
-      ),
-      BankTransaction(category: TxnCategory.interest) => AppNotification(
-        id: t.id,
-        icon: Icons.trending_up_rounded,
-        title: 'Interest paid',
-        body:
-            '${t.amount.format()} interest added to your '
-            '${t.counterpartyName.replaceFirst('Interest: ', '')}.',
-        time: t.createdAt,
-        route: Routes.transaction(t.id),
-      ),
-      BankTransaction(isCredit: true) => AppNotification(
-        id: t.id,
-        icon: Icons.south_west_rounded,
-        title: 'Money received',
-        body: '${t.amount.format()} from ${t.counterpartyName}.',
-        time: t.createdAt,
-        route: Routes.transaction(t.id),
-      ),
-      BankTransaction(
-        category: TxnCategory.mortgage,
-        status: TxnStatus.successful,
-      ) =>
-        AppNotification(
-          id: t.id,
-          icon: Icons.house_rounded,
-          title: 'Mortgage repayment received',
-          body: '${t.amount.format()} · ${t.narration}. Thank you!',
-          time: t.createdAt,
-          route: Routes.transaction(t.id),
-        ),
-      BankTransaction(status: TxnStatus.reversed) => AppNotification(
-        id: '${t.id}-failed',
-        icon: Icons.error_outline_rounded,
-        title: 'Payment failed',
-        body:
-            '${t.amount.format()} to ${t.counterpartyName} didn\'t go '
-            'through and was refunded.',
-        time: t.createdAt,
-        route: Routes.transaction(t.id),
-      ),
-      _ => null,
-    };
+    final notification =
+        alerts[t.id] ??
+        switch (t) {
+          BankTransaction(category: TxnCategory.reversal) => AppNotification(
+            id: t.id,
+            icon: Icons.undo_rounded,
+            title: 'Refund received',
+            body: '${t.amount.format()} has been returned to your account.',
+            time: t.createdAt,
+            route: Routes.transaction(t.id),
+          ),
+          BankTransaction(category: TxnCategory.interest) => AppNotification(
+            id: t.id,
+            icon: Icons.trending_up_rounded,
+            title: 'Interest paid',
+            body:
+                '${t.amount.format()} interest added to your '
+                '${t.counterpartyName.replaceFirst('Interest: ', '')}.',
+            time: t.createdAt,
+            route: Routes.transaction(t.id),
+          ),
+          BankTransaction(isCredit: true) => AppNotification(
+            id: t.id,
+            icon: Icons.south_west_rounded,
+            title: 'Money received',
+            body: '${t.amount.format()} from ${t.counterpartyName}.',
+            time: t.createdAt,
+            route: Routes.transaction(t.id),
+          ),
+          BankTransaction(
+            category: TxnCategory.mortgage,
+            status: TxnStatus.successful,
+          ) =>
+            AppNotification(
+              id: t.id,
+              icon: Icons.house_rounded,
+              title: 'Mortgage repayment received',
+              body: '${t.amount.format()} · ${t.narration}. Thank you!',
+              time: t.createdAt,
+              route: Routes.transaction(t.id),
+            ),
+          BankTransaction(status: TxnStatus.reversed) => AppNotification(
+            id: '${t.id}-failed',
+            icon: Icons.error_outline_rounded,
+            title: 'Payment failed',
+            body:
+                '${t.amount.format()} to ${t.counterpartyName} didn\'t go '
+                'through and was refunded.',
+            time: t.createdAt,
+            route: Routes.transaction(t.id),
+          ),
+          _ => null,
+        };
     if (notification != null) items.add(notification);
   }
 
@@ -114,6 +125,46 @@ final notificationsProvider = Provider<List<AppNotification>>((ref) {
 
   return items.sortedBy((n) => n.time).reversed.toList();
 });
+
+/// Transfers as the bank's SMS alerts, keyed by transaction id. Balances
+/// work backwards from today's, the same way statements do.
+Map<String, AppNotification> _smsAlerts(
+  List<BankTransaction> newestFirst,
+  Account? account,
+) {
+  if (account == null) return const {};
+  final number = account.accountNumber;
+  final masked = '***${number.substring(number.length - 3)}';
+  var balance = account.balance;
+  final alerts = <String, AppNotification>{};
+  for (final t in newestFirst) {
+    final after = balance;
+    balance -= netEffect(t);
+    if (t.category != TxnCategory.transfer ||
+        t.status != TxnStatus.successful) {
+      continue;
+    }
+    final name = t.counterpartyName.toUpperCase();
+    alerts[t.id] = AppNotification(
+      id: t.id,
+      icon: t.isCredit ? Icons.south_west_rounded : Icons.north_east_rounded,
+      title: t.isCredit ? 'CREDIT ALERT' : 'DEBIT ALERT',
+      body:
+          '${_naira(t.amount)}. Acct No: $masked '
+          'TRF ${t.isCredit ? 'FROM' : 'IFO'} $name '
+          'ON: ${_alertTime.format(t.createdAt)}. '
+          'Avail BAL: ${_naira(after)}. Ledger BAL: ${_naira(after)}.',
+      time: t.createdAt,
+      route: Routes.transaction(t.id),
+    );
+  }
+  return alerts;
+}
+
+/// "16-Nov-26, 01:32:51PM", as in the bank's alerts.
+final _alertTime = DateFormat('dd-MMM-yy, hh:mm:ssa');
+
+String _naira(Money m) => m.format().replaceFirst('₦', 'N');
 
 final notificationsSeenAtProvider = StreamProvider<DateTime?>(
   (ref) => ref
